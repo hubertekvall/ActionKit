@@ -16,14 +16,23 @@ namespace ActionKit.UI;
 /// in-animation) is stopped first so the two don't fight over the same property. Calling
 /// Dismiss again does nothing. Without an OutTweener the marker is freed right away. The
 /// tweens live on the marker, so it still finishes leaving if the weapon is destroyed.
+///
+/// Weapon widgets inside the marker (WeaponAmmoPie, WeaponAmmoPips, WeaponStatusLabel, ...)
+/// find their weapon through it (IWeaponView).
 /// </summary>
 [GlobalClass]
-public partial class WeaponMarker : Control
+public partial class WeaponMarker : Control, IWeaponView
 {
 	[Export] public NodeTweener? OutTweener { get; set; }
 	[Export] public Label? HotkeyLabel { get; set; }
 
-	public Weapon? Weapon { get; set; }
+	/// <summary>
+	/// Null once the weapon is freed, so a PropertyReader path like "Weapon:Ammo" reads nothing
+	/// instead of a disposed object while the marker outlives the weapon.
+	/// </summary>
+	public Weapon? Weapon { get => IsInstanceValid(_weapon) ? _weapon : null; set => _weapon = value; }
+
+	private Weapon? _weapon;
 
 	/// <summary>The number key of the weapon's WeaponPlatform (0 = no key).</summary>
 	public int Hotkey { get; set; }

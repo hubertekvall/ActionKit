@@ -6,7 +6,8 @@ namespace ActionKit.Components;
 /// <summary>
 /// Arcade flight/hover-craft movement on the XZ plane. Accelerates the body towards
 /// Heading * MaxSpeed, turns it to face LookDirection with torque, keeps it upright, and
-/// rolls ModelPivot into turns. Pair with HoverComponent to hold altitude.
+/// rolls into turns: ModelPivot only, or with BankBody the body itself (so the collision
+/// shape and everything on the body bank too). Pair with HoverComponent to hold altitude.
 ///
 /// Drive it through ISteerable (SetHeading / SetLookDirection) from an input controller, a
 /// behavior tree or your own code.
@@ -28,10 +29,17 @@ public partial class FlightMovement : ActorComponent, ISteerable
 	[Export] public float RollFactor { get; set; } = 0.3f;
 	[Export] public float RollSpeed { get; set; } = 5.0f;
 
+	/// <summary>Hard limit on the roll angle (radians), so it never rolls past its side.</summary>
+	[Export] public float MaxRollAngle { get; set; } = 0.8f;
+
+	/// <summary>Bank the body itself instead of only ModelPivot.</summary>
+	[Export] public bool BankBody { get; set; }
+
 	public Vector3 Heading { get; private set; } = Vector3.Zero;
 	public Vector3 LookDirection { get; private set; } = Vector3.Zero;
 
 	private Vector3 _targetVelocity;
+	private float _roll;
 
 	public void SetHeading(Vector3 heading, bool lookAtHeading = true)
 	{
@@ -48,10 +56,12 @@ public partial class FlightMovement : ActorComponent, ISteerable
 		var body = ActorOwner.ActorBody;
 		if (body == null) return;
 
+		var dt = (float)delta;
+		UpdateRoll(body, dt);
 		TurnActor(body);
-		MoveInHeading(body, (float)delta);
+		MoveInHeading(body, dt);
 		Stabilize(body);
-		HandleRoll(body, (float)delta);
+		RollModel(dt);
 	}
 
 	private void TurnActor(IActorBody3D body)
@@ -80,21 +90,35 @@ public partial class FlightMovement : ActorComponent, ISteerable
 		body.ApplyCentralForce(neededAcceleration);
 	}
 
+	private void UpdateRoll(IActorBody3D body, float dt)
+	{
+		var rollTarget = Mathf.Clamp((-body.GlobalBasis.Z).Cross(Heading).Y * RollFactor, -MaxRollAngle, MaxRollAngle);
+		_roll = Mathf.Lerp(_roll, rollTarget, RollSpeed * dt);
+	}
+
+	// Springs the body's up vector toward world up, banked by the roll when BankBody is on.
 	private void Stabilize(IActorBody3D body)
 	{
-		var correctionAxis = body.GlobalBasis.Y.Cross(Vector3.Up);
+		var targetUp = Vector3.Up;
+		if (BankBody)
+		{
+			var back = new Vector3(body.GlobalBasis.Z.X, 0f, body.GlobalBasis.Z.Z);
+			if (!back.IsZeroApprox()) targetUp = Vector3.Up.Rotated(back.Normalized(), _roll);
+		}
+
+		var correctionAxis = body.GlobalBasis.Y.Cross(targetUp);
 		var torque = correctionAxis * StabilizationStiffness - body.AngularVelocity * StabilizationDamping;
 		body.ApplyTorque(torque * body.Mass);
 	}
 
-	private void HandleRoll(IActorBody3D body, float dt)
+	private void RollModel(float dt)
 	{
 		var pivot = ActorOwner.ModelPivot;
 		if (pivot == null) return;
 
-		var cross = (-body.GlobalBasis.Z).Cross(Heading);
 		var rot = pivot.Rotation;
-		rot.Z = Mathf.Lerp(rot.Z, cross.Y * RollFactor, RollSpeed * dt);
+		// _roll is already smoothed; with BankBody the pivot eases back to level.
+		rot.Z = BankBody ? Mathf.Lerp(rot.Z, 0f, RollSpeed * dt) : _roll;
 		pivot.Rotation = rot;
 	}
 }
