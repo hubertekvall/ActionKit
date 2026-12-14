@@ -3,9 +3,12 @@ using Godot;
 
 namespace ActionKit.UI;
 
-// A filled pie / ring sector with an outline, centered in the control's rect.
-// Value sweeps from StartAngle clockwise. The band is Thickness wide inward from Radius,
-// so it keeps a constant width as Radius changes; Thickness >= Radius gives a full pie.
+// A filled pie / ring sector with an outline, centered in the control's rect. With Radius 0
+// (the default) it fits the rect: the radius is half the shorter side minus half the stroke, so
+// size it like any other control (anchors, containers, custom_minimum_size). A Radius above 0
+// fixes the radius and makes it the minimum size instead. Value sweeps from StartAngle
+// clockwise. The band is Thickness wide inward from the edge, so it keeps its width as the pie
+// scales; Thickness >= the radius gives a full pie.
 [Tool]
 [GlobalClass]
 public partial class PieControl : Control
@@ -13,7 +16,7 @@ public partial class PieControl : Control
 	// Arc points used for a full turn; partial sweeps use a proportional share.
 	private const int Resolution = 64;
 
-	private float _radius = 32.0f;
+	private float _radius;
 	private float _thickness = 8.0f;
 	private float _value = 0.75f;
 	private float _startAngle = -90.0f;
@@ -21,17 +24,14 @@ public partial class PieControl : Control
 	private Color _strokeColor = Colors.Black;
 	private float _strokeWidth = 2.0f;
 
-	[Export]
+	// 0 = fit the control's rect.
+	[Export(PropertyHint.Range, "0, 256, or_greater")]
 	public float Radius
 	{
 		get => _radius;
 		set { _radius = Mathf.Max(value, 0.0f); UpdateMinimumSize(); QueueRedraw(); }
 	}
 
-
-	
-	
-	
 	[Export(PropertyHint.Range, "0, 64, or_greater")]
 	public float Thickness
 	{
@@ -78,14 +78,23 @@ public partial class PieControl : Control
 
 	[Export] public bool AntiAliased { get; set; } = true;
 
-	// The radius actually drawn — override to animate it without touching the stored Radius.
-	public virtual float GetRadius() => _radius;
-	
-	public override Vector2 _GetMinimumSize() => Vector2.One * (_radius + _strokeWidth) * 2.0f;
+	// The radius actually drawn: Radius, or with Radius 0 the biggest circle that fits the rect
+	// with its outline. Override to animate it.
+	public virtual float GetRadius() => _radius > 0.0f
+		? _radius
+		: Mathf.Max(Mathf.Min(Size.X, Size.Y) / 2.0f - _strokeWidth / 2.0f, 0.0f);
+
+	public override Vector2 _GetMinimumSize() =>
+		_radius > 0.0f ? Vector2.One * (_radius + _strokeWidth) * 2.0f : Vector2.Zero;
+
+	public override void _Notification(int what)
+	{
+		if (what == NotificationResized) QueueRedraw();
+	}
 
 	public override void _Draw() => DrawSector(_value, _fillColor, _strokeColor);
 
-	// One sector of this pie's shape (Radius/Thickness/StartAngle/StrokeWidth) swept to
+	// One sector of this pie's shape (radius/Thickness/StartAngle/StrokeWidth) swept to
 	// value, in the given colors — so a subclass can layer extra lanes under the main one.
 	protected void DrawSector(float value, Color fillColor, Color strokeColor)
 	{

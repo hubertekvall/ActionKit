@@ -26,7 +26,9 @@ public interface IMouseAimView
 ///
 /// Manual weapons fire while the aim is Active and FireAction is held. Active follows
 /// ActivateAction while it's held (an "aim mode" on right mouse, say), or is always on when
-/// ActivateAction is empty. While Active, each of ActiveScenes is instanced into the current
+/// ActivateAction is empty. While Active, the TargetGroup actor being aimed at (the snapped one,
+/// or the one the sphere touches) gets a TargetLockedMessage, once each time the aim moves
+/// onto it, and Manual weapons get it as ManualTarget (homing shots chase it). While Active, each of ActiveScenes is instanced into the current
 /// scene and freed again afterwards; roots implementing IMouseAimView get this component.
 /// </summary>
 [GlobalClass]
@@ -78,7 +80,12 @@ public partial class MouseAim : ActorComponent
 	/// <summary>The actor's (body's) position this frame; the origin of the aim.</summary>
 	public Vector3 OriginPosition { get; private set; }
 
+	/// <summary>The TargetGroup actor the aim is on (snapped or touched by the sphere) while Active, or null.</summary>
+	public Actor? LockedTarget { get; private set; }
+
 	private readonly SphereShape3D _aimShape = new();
+	// What the last ShapeCast touched, or null.
+	private Node? _castCollider;
 	private readonly System.Collections.Generic.List<Node> _activeNodes = [];
 
 	public override void OnActorDetached()
@@ -109,9 +116,11 @@ public partial class MouseAim : ActorComponent
 		var planePoint = new Plane(Vector3.Up, originPosition.Y).IntersectsRay(origin, direction);
 
 		var snap = SnapTarget = FindSnapTarget(camera);
+		_castCollider = null;
 		AimHit = snap != null ? TargetPosition(snap)
 			: planePoint is { } p ? ShapeCast(originPosition, p - originPosition)
 			: null;
+		UpdateLock(snap);
 		AimPoint = AimHit ?? planePoint;
 		PlanePoint = planePoint;
 		OriginPosition = originPosition;
@@ -124,8 +133,24 @@ public partial class MouseAim : ActorComponent
 			weapon.ManualAimPoint = snap != null
 				? Ballistics.LeadPoint(weapon.GlobalPosition, TargetPosition(snap), TargetVelocity(snap), weapon.ProjectileSpeed)
 				: AimPoint;
+			weapon.ManualTarget = snap;
 			weapon.TriggerHeld = triggerHeld;
 		}
+	}
+
+	// Sends a TargetLockedMessage when the aim moves onto a new TargetGroup actor.
+	private void UpdateLock(Node3D? snap)
+	{
+		Actor? locked = null;
+		if (Active && !TargetGroup.IsEmpty)
+		{
+			var castActor = (_castCollider as IActorBody3D)?.ActorOwner;
+			locked = snap as Actor ?? (castActor != null && castActor.IsInGroup(TargetGroup) ? castActor : null);
+		}
+
+		if (locked == LockedTarget) return;
+		LockedTarget = locked;
+		locked?.Broadcast(new TargetLockedMessage().Signed(this));
 	}
 
 	private void SetActive(bool on)
@@ -205,6 +230,7 @@ public partial class MouseAim : ActorComponent
 		var info = space.GetRestInfo(query);
 		if (info.Count == 0) return null;
 
+		_castCollider = InstanceFromId(info["collider_id"].AsUInt64()) as Node;
 		return info["point"].AsVector3();
 	}
 }

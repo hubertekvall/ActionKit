@@ -7,12 +7,15 @@ using Godot;
 namespace ActionKit.Weapons;
 
 /// <summary>
-/// Goes on the player's actor. Number keys 1-9 cycle the mode (Auto → Manual → Off) of the
-/// weapon on the WeaponPlatform with that Hotkey.
+/// Goes on the player's actor. Number keys 1-9 toggle the weapon on the WeaponPlatform with
+/// that Hotkey between Auto and Manual, or cycle Auto → Manual → Off with IncludeOff.
 /// </summary>
 [GlobalClass]
 public partial class WeaponHotkeys : ActorComponent
 {
+	/// <summary>Also step through Off (Auto → Manual → Off) instead of toggling Auto ↔ Manual.</summary>
+	[Export] public bool IncludeOff { get; set; }
+
 	private List<WeaponPlatform> _platforms = [];
 
 	public override void OnActorReady()
@@ -28,7 +31,10 @@ public partial class WeaponHotkeys : ActorComponent
 		if (number < 1 || number > 9) return;
 
 		foreach (var platform in _platforms)
-			if (platform.Hotkey == number)
-				platform.Weapon?.CycleMode();
+		{
+			if (platform.Hotkey != number || platform.Weapon is not { } weapon) continue;
+			if (IncludeOff) weapon.CycleMode();
+			else weapon.ToggleMode();
+		}
 	}
 }
