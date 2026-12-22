@@ -46,7 +46,7 @@ Ship (Actor)                     ← thin coordinator
 - **Messages.** `actor.Broadcast(message)` delivers an `ActorMessage` to every enabled component.
   Built in: `CollisionMessage`/`ActorCollisionMessage` (sent every frame by the body for each
   contact), `DamageMessage` (negative heals), `DeathMessage`, `SpawnEffectMessage`,
-  `TargetAssignedMessage`. Subclass `ActorMessage` for your own events.
+  `TargetAssignedMessage`, `TargetLockedMessage`. Subclass `ActorMessage` for your own events.
 - **Death.** `actor.Kill()` emits `IsKilled`, raises the static `Actor.AnyKilled` event (for score
   counters, kill feeds), broadcasts a `DeathMessage` and frees the actor.
 - **Steering.** Movement components implement `ISteerable` (`SetHeading`, `SetLookDirection`).
@@ -64,14 +64,14 @@ Ship (Actor)                     ← thin coordinator
 | `Components/Physics` | | `HoverComponent`, `HomingComponent`, `SpringBounceComponent`, `BlastSphere`, `ForwardImpulse`, `SphereImpulse`, `SpawnerImpulse`, `NoCollisionWithSpawner`, `OnCollisionKill` |
 | `Components/Spawning` | | `SpawnComponent` base and `SpawnEffectsComponent`, `OnReadySpawn`, `OnKillSpawn`, `OnDamageSpawn`, `OnCollisionSpawn`, `OnCollisionAttachSpawn`, `OnScreenSpawn`, timed/toggled random-area spawners, `OnDamageAddComponents`, `OnDeathAddComponents` |
 | `Components/Targeting` | | `TargetFinder` with pluggable `TargetSelector` resources (`DistanceSelector`) |
-| `Components/Visual` | | `HurtMesh`, `ShieldMesh`, `DetachedEffects`, `DamageTextSpawner`, `CameraShakeOnReady`, `HealthDamageShaderParameter`, velocity-driven fade/offset/scale/shader parameter/particle amount |
+| `Components/Visual` | | `HurtMesh`, `ShieldMesh`, `DetachedEffects`, `DamageTextSpawner`, `CameraShakeOnReady`, `ShowWhenTargeted` (lock-on indicator), `HealthDamageShaderParameter`, velocity-driven fade/offset/scale/shader parameter/particle amount |
 | `Components/Destruction` | | `MeshSlicer` / `RigidMeshSlicer` (Voronoi fracture, bakeable in the editor), `MeshFracturer` |
-| `Weapons/` | `ActionKit.Weapons` | `Weapon` (Auto/Manual/Off modes), `Turret` (yaw limits), `HardpointWeapon`, `BeamWeapon` + `BeamEffect` + `BeamMesh`, `WeaponPlatform`, `AutoTargeting`, `MouseAim`, `WeaponHotkeys`, `WeaponModeMarker` |
+| `Weapons/` | `ActionKit.Weapons` | `Weapon` (Auto/Manual/Off modes, Light/Heavy/Capital sizes), `Turret` (yaw limits), `HardpointWeapon`, `BeamWeapon` + `BeamEffect` + `BeamMesh`, `WeaponPlatform`, `AutoTargeting`, `MouseAim`, `WeaponHotkeys`, `WeaponModeMarker` |
 | `AI/BehaviorTree` | `ActionKit.AI` | `BehaviorTree`, `AmortizedBehaviorTree`, typed blackboard, composites, decorators, targeting/movement/weapon actions and conditions (all `BT*`) |
 | `StateMachine/` | `ActionKit.StateMachines` | `StateMachine`, `State` |
 | `Audio/` | `ActionKit.Audio` | `AudioStreamOrigin3D` (sounds that outlive their node), `RampedAudioStream`, `VelocityEngineSound` |
 | `Effects/` | `ActionKit.Effects` | `CameraShake`, `TrailMesh3D`, `ParticleOrigin3D`, one-shot particles, `BlendedTexture`, `DepthCopyEffect` |
-| `UI/` | `ActionKit.UI` | `PieControl`, `DeltaPieControl`, `DeltaProgressbar`, `SmoothStack`, `DamageText`, `PropertyReader` (inspector data binding), `CursorSwitcher`, `WeaponMarker` |
+| `UI/` | `ActionKit.UI` | `PieControl`, `DeltaPieControl`, `DeltaProgressbar`, `SmoothStack`, `DamageText`, `PropertyReader` (inspector data binding), `CursorSwitcher`, `WeaponMarker`; weapon widgets in `UI/WeaponWidgets` (`WeaponAmmoLabel`, `WeaponAmmoPie`, `WeaponAmmoPips`, `WeaponFirePulse`, `WeaponStatusLabel`, `WeaponReloadSwipe`, `WeaponModeSwitch`) |
 | `Utilities/` | `ActionKit.Utilities` | `QueryList`, node/vector/float extensions, `NodeTweener`, `SpringDamper`, `PoissonDisk`, `CopyPosition`, `FollowNode3DOnScreen`, `ShowRenderLayers`, `Ballistics.LeadPoint` |
 
 ## Recipes
@@ -85,12 +85,16 @@ it a missile; it picks up the weapon's target automatically.
 `SpawnEffectsComponent` with the projectile scene (its `RandomOffset` is the spread). Add an
 `AutoTargeting` child (`TargetGroup`, `ScanRadius`) and with `AutoFire` on it fights on its own.
 `Mode` switches between `Auto` (aims at `Target`), `Manual` (aims at `ManualAimPoint`, fires while
-`TriggerHeld`) and `Off`; `CycleMode()` steps through them. For player aiming put `MouseAim` on the
+`TriggerHeld`) and `Off`; `ToggleMode()` flips Auto/Manual and `CycleMode()` steps through all three. For player aiming put `MouseAim` on the
 ship (it aims every Manual weapon at the mouse, snapping to and leading targets using each
-weapon's `ProjectileSpeed`) and `WeaponHotkeys` to cycle modes with the number keys set on each
-`WeaponPlatform.Hotkey`. A fixed forward gun can instead set `RequireTarget = false` and call
+weapon's `ProjectileSpeed`) and `WeaponHotkeys` to switch modes with the number keys of each
+`WeaponPlatform` (numbered 1, 2, 3... in tree order unless you turn `AutoHotkey` off). A platform's
+`MaxSize` limits which `Weapon.Size` it takes. Whatever a weapon or `MouseAim` locks onto gets a
+`TargetLockedMessage`; put `ShowWhenTargeted` on enemies to pop up a marker when that happens. A fixed forward gun can instead set `RequireTarget = false` and call
 `FireWeapons()` itself. `Fired`, `Reloading`, `ReadyState`, `Released`, `Disabled`,
-`StateChanged` and `ModeChanged` signals plus `Ammo`, `AmmoFraction` and `Progress` drive UI.
+`StateChanged` and `ModeChanged` signals plus `Ammo`, `AmmoFraction` and `Progress` drive UI. The
+widgets in `UI/WeaponWidgets` read them for you: drop them anywhere under a `WeaponMarker` (or any
+node implementing `IWeaponView`) and they find their weapon on their own.
 
 **Enemy AI.** Add a `BehaviorTree` (or `AmortizedBehaviorTree` for crowds) under the actor with a
 composite as its first child, e.g.

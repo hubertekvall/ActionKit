@@ -20,7 +20,15 @@ namespace ActionKit.Weapons;
 ///   Manual — aims at ManualAimPoint (MouseAim sets it from the mouse) and fires only while
 ///            TriggerHeld is true.
 ///   Off    — does nothing (State is Disabled).
-/// CycleMode() steps Auto → Manual → Off → Auto (WeaponHotkeys binds it to number keys).
+/// ToggleMode() flips Auto ↔ Manual and CycleMode() steps Auto → Manual → Off → Auto
+/// (WeaponHotkeys binds one of them to number keys).
+///
+/// Picking a new Target in Auto mode sends that actor a TargetLockedMessage. Shots fired with
+/// a target (Target in Auto, ManualTarget in Manual) carry it in their SpawnEffectMessage, so
+/// homing projectiles go after it.
+///
+/// Size says how important the weapon is (not how big it looks); a WeaponPlatform only takes
+/// weapons up to its MaxSize.
 /// </summary>
 [GlobalClass]
 public partial class Weapon : Actor
@@ -31,6 +39,19 @@ public partial class Weapon : Actor
 		Manual,
 		Off,
 	}
+
+	/// <summary>
+	/// How important a weapon is. Light: basic guns. Heavy: heavier cannons, area or high
+	/// damage. Capital: major disruptive effects. Compared by WeaponPlatform.MaxSize.
+	/// </summary>
+	public enum WeaponSize
+	{
+		Light,
+		Heavy,
+		Capital,
+	}
+
+	[Export] public WeaponSize Size { get; set; } = WeaponSize.Light;
 
 	private WeaponMode _mode = WeaponMode.Auto;
 
@@ -76,11 +97,39 @@ public partial class Weapon : Actor
 	/// <summary>How long the weapon can sit idle in Ready before it's considered Released.</summary>
 	[Export] public double ReleaseTimer { get; set; } = 0.5f;
 
-	/// <summary>What the weapon aims at in Auto mode.</summary>
-	public Node3D? Target { get; set; }
+	private Node3D? _target;
+
+	/// <summary>
+	/// What the weapon aims at in Auto mode. Setting it to a new actor while in Auto mode sends
+	/// that actor a TargetLockedMessage.
+	/// </summary>
+	public Node3D? Target
+	{
+		get => _target;
+		set
+		{
+			if (value == _target) return;
+			_target = value;
+			if (Mode == WeaponMode.Auto && value is Actor actor && IsInstanceValid(actor))
+				actor.Broadcast(new TargetLockedMessage().Signed(this));
+		}
+	}
 
 	/// <summary>What the weapon aims at in Manual mode.</summary>
 	public Vector3? ManualAimPoint { get; set; }
+
+	/// <summary>The target MouseAim snapped to in Manual mode, or null.</summary>
+	public Node3D? ManualTarget { get; set; }
+
+	/// <summary>What a shot from this weapon is fired at: ManualTarget in Manual mode, Target otherwise.</summary>
+	public Node3D? ShotTarget
+	{
+		get
+		{
+			var target = Mode == WeaponMode.Manual ? ManualTarget : Target;
+			return IsInstanceValid(target) ? target : null;
+		}
+	}
 
 	/// <summary>Manual weapons only fire while this is true.</summary>
 	public bool TriggerHeld { get; set; }
@@ -181,6 +230,9 @@ public partial class Weapon : Actor
 	}
 
 
+	/// <summary>Auto ↔ Manual (Off counts as Manual and goes to Auto).</summary>
+	public void ToggleMode() => SetMode(Mode == WeaponMode.Auto ? WeaponMode.Manual : WeaponMode.Auto);
+
 	/// <summary>Auto → Manual → Off → Auto.</summary>
 	public void CycleMode()
 	{
@@ -195,12 +247,13 @@ public partial class Weapon : Actor
 	/// <summary>
 	/// Switches mode and updates State to match: switching Off disables the weapon; switching
 	/// back on leaves it idle, or reloading if it's empty (a reload that was in progress when it
-	/// was switched off starts over). Clears ManualAimPoint and TriggerHeld.
+	/// was switched off starts over). Clears ManualAimPoint, ManualTarget and TriggerHeld.
 	/// </summary>
 	public void SetMode(WeaponMode mode)
 	{
 		Mode = mode;
 		ManualAimPoint = null;
+		ManualTarget = null;
 		TriggerHeld = false;
 
 		if (Mode == WeaponMode.Off) EnterState(WeaponState.Disabled);
@@ -249,7 +302,7 @@ public partial class Weapon : Actor
 		{
 			Spawner = Spawner,
 			Transform = transform,
-			Target = IsInstanceValid(Target) ? Target : null,
+			Target = ShotTarget,
 		}.Signed(this));
 	}
 
